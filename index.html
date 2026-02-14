@@ -8,6 +8,10 @@
     <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Firebase SDK -->
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
 </head>
 <body>
     <div id="root"></div>
@@ -15,7 +19,24 @@
     <script type="text/babel">
         const { useState, useEffect } = React;
 
-        // アイコンコンポーネント（lucide-reactの代替）
+        // Firebase設定
+        const firebaseConfig = {
+            apiKey: "AIzaSyC0dh86wa-93FUDMt_pjrzZIFEuJU71tk4",
+            authDomain: "attendance-app-11ad9.firebaseapp.com",
+            databaseURL: "https://attendance-app-11ad9-default-rtdb.asia-southeast1.firebasedatabase.app",
+            projectId: "attendance-app-11ad9",
+            storageBucket: "attendance-app-11ad9.firebasestorage.app",
+            messagingSenderId: "959507165334",
+            appId: "1:959507165334:web:0d19a064bc0e7e2f4012b7"
+        };
+
+        // Firebase初期化
+        if (!firebase.apps.length) {
+            firebase.initializeApp(firebaseConfig);
+        }
+        const database = firebase.database();
+
+        // アイコンコンポーネント
         const Calendar = ({ size = 24, className = "" }) => (
             <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
@@ -59,174 +80,137 @@
             </svg>
         );
 
-        // LocalStorageベースのストレージ（共有用）
-        const storage = {
-            get: (key) => {
-                try {
-                    const value = localStorage.getItem(key);
-                    return value ? { key, value, shared: true } : null;
-                } catch (error) {
-                    console.error('読み込みエラー:', error);
-                    return null;
-                }
-            },
-            set: (key, value) => {
-                try {
-                    localStorage.setItem(key, value);
-                    return { key, value, shared: true };
-                } catch (error) {
-                    console.error('保存エラー:', error);
-                    return null;
-                }
-            }
-        };
-
         const AttendanceApp = () => {
-            const [events, setEvents] = useState([
-                { id: '26-02-14', date: '2026-02-14', title: 'バレンタインパーティー', startTime: '', endTime: '', description: '' },
-                { id: '26-02-28', date: '2026-02-28', title: '送別会', startTime: '', endTime: '', description: '' },
-                { id: '26-04-10', date: '2026-04-10', title: 'お花見', startTime: '', endTime: '', description: '' },
-                { id: '26-12-01', date: '2026-12-01', title: '忘年会', startTime: '', endTime: '', description: '' },
-                { id: '26-12-25', date: '2026-12-25', title: 'クリスマス会', startTime: '', endTime: '', description: '' }
-            ]);
-            
-            const [activeTab, setActiveTab] = useState('26-02-14');
+            const [events, setEvents] = useState([]);
+            const [activeTab, setActiveTab] = useState('');
             const [responses, setResponses] = useState({});
             const [editingId, setEditingId] = useState(null);
             const [editingEventId, setEditingEventId] = useState(null);
             const [showEventManager, setShowEventManager] = useState(false);
+            const [loading, setLoading] = useState(true);
 
-            // ストレージからデータを読み込み
+            // Firebaseからイベントデータを購読
             useEffect(() => {
-                const loadData = () => {
-                    try {
-                        // イベントデータを読み込み
-                        const eventsResult = storage.get('attendance-events');
-                        if (eventsResult && eventsResult.value) {
-                            const loadedEvents = JSON.parse(eventsResult.value);
-                            setEvents(loadedEvents);
-                            // アクティブタブが存在しない場合は最初のイベントを選択
-                            if (!loadedEvents.find(e => e.id === activeTab)) {
-                                setActiveTab(loadedEvents[0]?.id || '');
-                            }
-                        }
+                const eventsRef = database.ref('events');
+                
+                eventsRef.on('value', (snapshot) => {
+                    const data = snapshot.val();
+                    if (data) {
+                        const eventsArray = Object.keys(data).map(key => ({
+                            id: key,
+                            ...data[key]
+                        }));
+                        setEvents(eventsArray);
                         
-                        // 出欠データを読み込み
-                        const result = storage.get('attendance-responses');
-                        if (result && result.value) {
-                            setResponses(JSON.parse(result.value));
+                        // アクティブタブが未設定または存在しない場合
+                        if (!activeTab || !eventsArray.find(e => e.id === activeTab)) {
+                            setActiveTab(eventsArray[0]?.id || '');
                         }
-                    } catch (error) {
-                        console.log('初回読み込み:', error);
+                    } else {
+                        // 初期データがない場合はデフォルトイベントを作成
+                        const defaultEvents = {
+                            '26-02-14': { date: '2026-02-14', title: 'バレンタインパーティー', startTime: '', endTime: '', description: '' },
+                            '26-02-28': { date: '2026-02-28', title: '送別会', startTime: '', endTime: '', description: '' },
+                            '26-04-10': { date: '2026-04-10', title: 'お花見', startTime: '', endTime: '', description: '' },
+                            '26-12-01': { date: '2026-12-01', title: '忘年会', startTime: '', endTime: '', description: '' },
+                            '26-12-25': { date: '2026-12-25', title: 'クリスマス会', startTime: '', endTime: '', description: '' }
+                        };
+                        eventsRef.set(defaultEvents);
                     }
-                };
-                loadData();
+                    setLoading(false);
+                });
 
-                // 定期的にリロード（他の人の更新を反映）
-                const interval = setInterval(loadData, 3000);
-                return () => clearInterval(interval);
+                return () => eventsRef.off();
             }, []);
 
-            // データを保存
-            const saveResponses = (newResponses) => {
-                try {
-                    storage.set('attendance-responses', JSON.stringify(newResponses));
-                    setResponses(newResponses);
-                } catch (error) {
-                    console.error('保存エラー:', error);
-                }
-            };
+            // Firebaseから出欠データを購読
+            useEffect(() => {
+                const responsesRef = database.ref('responses');
+                
+                responsesRef.on('value', (snapshot) => {
+                    const data = snapshot.val();
+                    if (data) {
+                        setResponses(data);
+                    }
+                });
+
+                return () => responsesRef.off();
+            }, []);
 
             // イベントを保存
-            const saveEvents = (newEvents) => {
-                try {
-                    storage.set('attendance-events', JSON.stringify(newEvents));
-                    setEvents(newEvents);
-                } catch (error) {
-                    console.error('保存エラー:', error);
-                }
+            const saveEvents = (eventId, eventData) => {
+                database.ref(`events/${eventId}`).set(eventData);
             };
 
             // 新しいイベントを追加
             const addNewEvent = () => {
                 const newId = `event-${Date.now()}`;
                 const today = new Date().toISOString().split('T')[0];
-                const newEvents = [...events, {
-                    id: newId,
+                const newEvent = {
                     date: today,
                     title: '新しいイベント',
                     startTime: '',
                     endTime: '',
                     description: ''
-                }];
-                saveEvents(newEvents);
+                };
+                saveEvents(newId, newEvent);
                 setEditingEventId(newId);
             };
 
             // イベントを更新
             const updateEvent = (id, field, value) => {
-                const newEvents = events.map(event => 
-                    event.id === id ? { ...event, [field]: value } : event
-                );
-                saveEvents(newEvents);
+                const event = events.find(e => e.id === id);
+                if (event) {
+                    const updatedEvent = { ...event, [field]: value };
+                    delete updatedEvent.id; // idは除外
+                    saveEvents(id, updatedEvent);
+                }
             };
 
             // イベントを削除
             const deleteEvent = (id) => {
                 if (!window.confirm('このイベントを削除しますか？出欠データも削除されます。')) return;
                 
-                const newEvents = events.filter(e => e.id !== id);
-                saveEvents(newEvents);
+                database.ref(`events/${id}`).remove();
+                database.ref(`responses/${id}`).remove();
                 
-                // 出欠データも削除
-                const newResponses = { ...responses };
-                delete newResponses[id];
-                saveResponses(newResponses);
-                
-                // アクティブタブが削除されたら別のタブに切り替え
                 if (activeTab === id) {
-                    setActiveTab(newEvents[0]?.id || '');
+                    const remainingEvents = events.filter(e => e.id !== id);
+                    setActiveTab(remainingEvents[0]?.id || '');
                 }
+            };
+
+            // 出欠データを保存
+            const saveResponses = (eventId, newResponses) => {
+                database.ref(`responses/${eventId}`).set(newResponses);
             };
 
             const addNewRow = () => {
                 const newId = `${activeTab}-${Date.now()}`;
-                const newResponses = { ...responses };
-                if (!newResponses[activeTab]) {
-                    newResponses[activeTab] = [];
-                }
-                newResponses[activeTab].push({
+                const currentResponses = responses[activeTab] || [];
+                const newResponses = [...currentResponses, {
                     id: newId,
                     name: '',
                     status: '',
                     comment: '',
                     lastEditTime: Date.now()
-                });
-                saveResponses(newResponses);
+                }];
+                saveResponses(activeTab, newResponses);
                 setEditingId(newId);
             };
 
             const updateResponse = (id, field, value) => {
-                const newResponses = { ...responses };
-                const eventResponses = newResponses[activeTab] || [];
-                const index = eventResponses.findIndex(r => r.id === id);
-                
-                if (index !== -1) {
-                    eventResponses[index] = {
-                        ...eventResponses[index],
-                        [field]: value,
-                        lastEditTime: Date.now()
-                    };
-                    newResponses[activeTab] = eventResponses;
-                    saveResponses(newResponses);
-                }
+                const currentResponses = responses[activeTab] || [];
+                const updatedResponses = currentResponses.map(r =>
+                    r.id === id ? { ...r, [field]: value, lastEditTime: Date.now() } : r
+                );
+                saveResponses(activeTab, updatedResponses);
             };
 
             const startEditing = (id) => {
-                const eventResponses = responses[activeTab] || [];
-                const response = eventResponses.find(r => r.id === id);
+                const currentResponses = responses[activeTab] || [];
+                const response = currentResponses.find(r => r.id === id);
                 
-                // 最近編集された（5秒以内）場合は警告
                 if (response && response.lastEditTime && Date.now() - response.lastEditTime < 5000) {
                     const confirmEdit = window.confirm('この項目は数秒前に編集されています。本当に編集しますか？');
                     if (!confirmEdit) return;
@@ -242,9 +226,9 @@
             const deleteResponse = (id) => {
                 if (!window.confirm('この項目を削除しますか？')) return;
                 
-                const newResponses = { ...responses };
-                newResponses[activeTab] = (newResponses[activeTab] || []).filter(r => r.id !== id);
-                saveResponses(newResponses);
+                const currentResponses = responses[activeTab] || [];
+                const updatedResponses = currentResponses.filter(r => r.id !== id);
+                saveResponses(activeTab, updatedResponses);
             };
 
             const currentEvent = events.find(e => e.id === activeTab);
@@ -273,6 +257,17 @@
                 return acc;
             }, {});
 
+            if (loading) {
+                return (
+                    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-50 flex items-center justify-center">
+                        <div className="text-center">
+                            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto mb-4"></div>
+                            <p className="text-gray-600">読み込み中...</p>
+                        </div>
+                    </div>
+                );
+            }
+
             return (
                 <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-50 p-4">
                     <div className="max-w-4xl mx-auto">
@@ -288,7 +283,7 @@
                                     {showEventManager ? 'イベント管理を閉じる' : 'イベントを編集'}
                                 </button>
                             </div>
-                            <p className="text-gray-600 text-sm">NOPUNK 出欠確認用</p>
+                            <p className="text-gray-600 text-sm">NOPUNK 出欠管理用</p>
                         </div>
 
                         {/* イベント管理パネル */}
@@ -437,13 +432,15 @@
                         {/* 出欠一覧 */}
                         <div className="bg-white rounded-lg shadow-md overflow-hidden mb-4">
                             <div className="p-4 bg-indigo-600 text-white">
-                                <h2 className="font-bold flex items-center gap-2">
+                                <h2 className="font-bold flex items-center gap-2 flex-wrap">
                                     <Calendar size={20} />
-                                    {currentEvent?.date}
-                                    {(currentEvent?.startTime || currentEvent?.endTime) && (
-                                        <span> - {currentEvent?.startTime || '--:--'}-{currentEvent?.endTime || '--:--'}</span>
-                                    )}
-                                    <span> - {currentEvent?.title}</span>
+                                    <span>
+                                        {currentEvent?.date}
+                                        {(currentEvent?.startTime || currentEvent?.endTime) && (
+                                            <span> - {currentEvent?.startTime || '--:--'}-{currentEvent?.endTime || '--:--'}</span>
+                                        )}
+                                        <span> - {currentEvent?.title}</span>
+                                    </span>
                                 </h2>
                                 {currentEvent?.description && (
                                     <p className="text-sm text-indigo-100 mt-1">{currentEvent.description}</p>
@@ -559,7 +556,7 @@
                                 <li>• 友達の分も追加したい場合は、もう一度ボタンを押してください</li>
                                 <li>• 編集ボタン（✏️）で後から修正可能</li>
                                 <li>• 最近編集された項目を編集する際は確認メッセージが表示されます</li>
-                                <li>• ページを更新すると他の人の入力が反映されます（3秒ごとに自動更新）</li>
+                                <li>• 🔥 リアルタイム同期：誰かが更新すると即座に全員に反映されます！</li>
                             </ul>
                         </div>
                     </div>
